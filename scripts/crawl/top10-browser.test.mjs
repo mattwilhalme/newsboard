@@ -2,6 +2,7 @@ import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {launchTestBrowser} from '../support/browser.mjs';
 import {BROWSER_TOP10,extractRenderedCandidates} from '../../lib/top10Browser.js';
+import { extractNprHero } from '../../lib/nprHero.js';
 import {validateTop10} from '../../supabase/functions/_shared/top10.js';
 import {MOBILE_ADAPTERS,extractMobileHero} from '../../lib/mobileHero.js';
 import {loadPublisherFixture} from '../support/publisher-fixtures.mjs';
@@ -55,4 +56,27 @@ test('NPR rejects section labels even when they point at a dated story URL',asyn
  const r=await page.evaluate(extractRenderedCandidates,{config:BROWSER_TOP10.npr1});
  assert.equal(r.find(x=>x.title==='National Security').rejected,'section/navigation label');
  assert.equal(r.find(x=>x.title.startsWith('Officials announce')).rejected,null);
+});
+
+test('NPR uses the current homepage lead ahead of a legacy Watch module', async () => {
+  const leadUrl = 'https://www.npr.org/2026/12/09/nx-s1-6071012/nvidia-jensen-huang-salary';
+  const leadTitle = "Nvidia cuts Jensen Huang's pay to $1 after affair and return to AI chipmaker";
+  const watchUrl = 'https://www.npr.org/2026/12/07/g-s1-155509/erykah-badu-the-alchemist-tiny-desk-concert';
+  const watch = `<article class="post-type-videocarousel"><div class="story-text">
+    <a data-metrics-ga4='{"action":"homepage_curation_click","clickPosition":"29-L","clickType":"curated story"}' href="${watchUrl}">
+      <h3 class="title">Erykah Badu &amp; The Alchemist: Tiny Desk Concert</h3>
+    </a>
+  </div></article>`;
+  await page.setContent(`<main>
+    <article class="c-promo-card"><h2 class="c-promo-card__title">
+      <a data-metrics-ga4='{"action":"homepage_curation_click","clickPosition":"1-1-1-IMAGE","clickType":"curated story"}' href="${leadUrl}">${leadTitle}</a>
+    </h2></article>
+    ${watch}
+  </main>`);
+  assert.deepEqual(await page.evaluate(extractNprHero), { ok: true, title: leadTitle, url: leadUrl });
+
+  await page.setContent(`<main>${watch}</main>`);
+  assert.deepEqual(await page.evaluate(extractNprHero), {
+    ok: true, title: 'Erykah Badu & The Alchemist: Tiny Desk Concert', url: watchUrl,
+  });
 });

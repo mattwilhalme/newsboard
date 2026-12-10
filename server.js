@@ -8,6 +8,7 @@ import * as cheerio from "cheerio";
 import { extractHttpTop10 } from "./supabase/functions/newsboard-crawl/top10-http.js";
 import { failedTop10 } from "./supabase/functions/_shared/top10.js";
 import { collectBrowserTop10 } from "./lib/top10Browser.js";
+import { extractNprHero } from "./lib/nprHero.js";
 import { MOBILE_CONTEXT, MOBILE_ADAPTERS, extractMobileHero } from "./lib/mobileHero.js";
 import { loadAPHomepage } from "./lib/apHomepage.js";
 import { getSupabaseAdmin } from "./lib/supabaseClient.js";
@@ -2212,82 +2213,7 @@ async function scrapeNPRHero() {
     await page.goto("https://www.npr.org/", { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForTimeout(2000);
 
-    const hero = await page.evaluate(() => {
-      function clean(s) {
-        return String(s || "")
-          .replace(/\u00a0/g, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-      }
-      function abs(h) {
-        try {
-          return new URL(h, "https://www.npr.org").toString();
-        } catch {
-          return null;
-        }
-      }
-      function isStoryUrl(url) {
-        if (!url) return false;
-        if (!/^https?:\/\/(www\.)?npr\.org\//i.test(url)) return false;
-        if (!/^https?:\/\/(www\.)?npr\.org\/\d{4}\/\d{2}\/\d{2}\//i.test(url)) return false;
-        if (/\/(podcasts?|newsletters?|shop|donate|series|sections|programs|music)(\/|$)/i.test(url)) return false;
-        return true;
-      }
-      function isSectionLabel(title) {
-        return /^(?:national security|politics|world|business|health|science|climate|culture|music|sports|technology)$/i.test(clean(title));
-      }
-
-      const seen = new Set();
-      const anchors = [];
-      const selectors = [
-        'a[data-metrics-ga4*="homepage_curation_click"][data-metrics-ga4*="curated story"][data-metrics-ga4*="1.1.1-L"][href]',
-        'a[data-metrics-ga4*="homepage_curation_click"][data-metrics-ga4*="curated story"][href]',
-        ".story-text a[href]",
-        "main a[href]",
-      ];
-
-      for (const sel of selectors) {
-        for (const a of Array.from(document.querySelectorAll(sel))) {
-          if (seen.has(a)) continue;
-          seen.add(a);
-          anchors.push(a);
-        }
-      }
-
-      const ranked = anchors
-        .map((a) => {
-          const href = a.getAttribute("href") || "";
-          const metrics = String(a.getAttribute("data-metrics-ga4") || "").toLowerCase();
-          const url = href ? abs(href) : null;
-          const title =
-            clean(a.querySelector("h3.title, h3 .title-inner")?.textContent || "") ||
-            clean(a.getAttribute("aria-label") || "") ||
-            clean(a.textContent || "");
-
-          if (!url || !title || !isStoryUrl(url) || isSectionLabel(title)) return null;
-
-          let score = 0;
-          if (metrics.includes("homepage_curation_click")) score += 40;
-          if (metrics.includes("curated story")) score += 80;
-          if (metrics.includes("1.1.1-l")) score += 120;
-          if (a.querySelector("h3.title, h3 .title-inner")) score += 35;
-          if (a.closest("h1,h2,h3")) score += 20;
-          if (a.closest(".story-wrap,.story-text,article,main")) score += 15;
-          if (title.length >= 24 && title.length <= 240) score += 10;
-          if (a.closest("header,nav,footer,.menu,.navigation,[data-metrics-category-ga4='recirculation']")) score -= 160;
-
-          return { title, url, score };
-        })
-        .filter((x) => x && x.score > 0)
-        .sort((a, b) => b.score - a.score);
-
-      if (ranked.length) {
-        const top = ranked[0];
-        return { ok: true, title: top.title, url: top.url };
-      }
-
-      return { ok: false, error: "NPR: top story not found" };
-    });
+    const hero = await page.evaluate(extractNprHero);
 
     const item = hero?.ok
       ? {
