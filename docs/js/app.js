@@ -1272,15 +1272,18 @@ function computeIndicators(nextSources, historyObj = null){
     let urlFirstSeenAt = prevUrlFirstSeenAt;
     let titleFirstSeenAt = prevTitleFirstSeenAt;
 
+    const observedAt = Date.parse(String(src?.updatedAt || "")) || 0;
+    const firstSeenAt = Date.parse(String(src?.firstSeenAt || "")) || observedAt;
+    const headlineChangedAt = Date.parse(String(src?.lastChangeAt || "")) || firstSeenAt;
     if (!prev && curUrl) {
-      urlFirstSeenAt = now;
-      titleFirstSeenAt = now;
+      urlFirstSeenAt = firstSeenAt;
+      titleFirstSeenAt = headlineChangedAt;
     } else if (prev && curUrl) {
       if (String(prev.url || "") !== String(curUrl || "")) {
-        urlFirstSeenAt = now;
-        titleFirstSeenAt = now;
+        urlFirstSeenAt = firstSeenAt;
+        titleFirstSeenAt = headlineChangedAt;
       } else if (String(prev.title || "") !== String(curTitle || "")) {
-        titleFirstSeenAt = now;
+        titleFirstSeenAt = headlineChangedAt;
       }
     }
 
@@ -1306,14 +1309,14 @@ function computeIndicators(nextSources, historyObj = null){
       urlCurrentSinceAt: urlFirstSeenAt,
       titleFirstSeenAt,
       lastChangeAt,
-      lastSeenAt: now,
+      lastSeenAt: observedAt,
     };
     indicators[id] = {
       changeType,
       firstSeenEverAt: urlFirstSeenAt,
       currentSinceAt: urlFirstSeenAt,
       headlineSinceAt: titleFirstSeenAt,
-      lastSeenAt: now,
+      lastSeenAt: observedAt,
       reenteredAt: 0,
     };
   }
@@ -2127,14 +2130,12 @@ async function reload() {
     lastRefreshError = null;
     renderStatusLine();
 
-    if (!history) {
-      history = { sources: {} };
-    }
-    const normalizedHistory = canonicalizeHistoryObj(history || {});
+    let normalizedHistory = canonicalizeHistoryObj(history || latestDrawerPayload.normalizedHistory || {});
     // Render current headlines before optional history/Story Intelligence requests.
     const preliminary = computeIndicators(sources, normalizedHistory);
     renderCollectionHealth(sources);
     renderOverview(sources, preliminary.indicators, {});
+    latestDrawerPayload = { normalizedHistory, sources, indicators: preliminary.indicators };
     // Paint current headlines before enriching them. These requests are
     // independent and used to run serially, making their latencies add up
     // during every page load.
@@ -2143,12 +2144,17 @@ async function reload() {
     const timelinePromise = loadCardTimelineBySource(12, sources);
     const storyBadgesPromise = loadStoryBadges();
     const recentStoriesPromise = loadRecentStories();
-    const [operationalHealth, loadedTimeline] = await Promise.all([
+    const historyPromise = history
+      ? Promise.resolve(history)
+      : NewsboardData.getHeadlineHistory().catch(() => null);
+    const [operationalHealth, loadedTimeline, loadedHistory] = await Promise.all([
       operationalHealthPromise,
       timelinePromise,
+      historyPromise,
       storyBadgesPromise,
       recentStoriesPromise,
     ]);
+    if (loadedHistory) normalizedHistory = canonicalizeHistoryObj(loadedHistory);
     timelineBySource = loadedTimeline;
     renderCollectionHealth(sources, operationalHealth);
     const { indicators, nextState } = computeIndicators(sources, normalizedHistory);
@@ -2162,7 +2168,9 @@ async function reload() {
     renderOverview(sources, indicators, timelineBySource);
     renderStoryClusters(sources, indicators, timelineBySource);
     if (nextState) saveState(nextState);
-    setPlayXPlayStatus(`Updated ${fmtTime(new Date().toISOString())}`);
+    setPlayXPlayStatus(loadedHistory
+      ? `Updated ${fmtTime(new Date().toISOString())}`
+      : "Current headlines updated. Headline history temporarily unavailable.");
     if ($("drawer-source-data")?.classList.contains("open") && selectedSourceDataId) {
       renderSourceDataPanel(selectedSourceDataId);
     }

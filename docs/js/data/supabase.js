@@ -16,7 +16,7 @@
     try {
       const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs), ...init });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(body?.message || body?.error || `HTTP ${response.status}`);
       return body;
     } catch (error) { throw normalizeError(error); }
   }
@@ -62,7 +62,8 @@
   const api = {
     clearCache,
     getConfig,
-    getCurrentObservations: () => rpc("newsboard_snapshot"),
+    getCurrentObservations: () => rpc("newsboard_snapshot", { p_include_history: false }, { timeoutMs: 5000 }),
+    getHeadlineHistory: () => rpc("newsboard_headline_history", {}, { timeoutMs: 5000 }),
     getCollectionHealth: () => rpc("newsboard_collection_health", {}, { timeoutMs: 5000 }),
     getTimeline: (hours = 12) => rpc("newsboard_timeline", { p_hours: Number(hours) }),
     getTop10: (hours = 168) => rpc("newsboard_top10", { p_hours: Number(hours) }),
@@ -70,7 +71,7 @@
     getStoryHistory: (storyId) => rpc("newsboard_story_history", { p_story: storyId }, { timeoutMs: 5000 }),
     getRecentStories: (hours = 24, limit = 50) => rpc("newsboard_recent_stories", { p_hours: Number(hours), p_limit: Number(limit) }, { timeoutMs: 5000 }),
     getStoryOperationalHealth: () => rpc("newsboard_story_operational_health", {}, { timeoutMs: 5000 }),
-    invalidateCurrentObservations: () => invalidate("newsboard_snapshot"),
+    invalidateCurrentObservations: () => invalidate("newsboard_snapshot", { p_include_history: false }),
     requestJson,
     normalizeError,
   };

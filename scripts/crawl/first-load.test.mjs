@@ -24,7 +24,7 @@ const snapshot = (title, stamp = new Date().toISOString(), status = 'success') =
 async function scenario(fn) {
  const browser = await launchTestBrowser();
  const page = await browser.newPage();
- let requests=0, misses=0, payload=snapshot('Current live headline'), offline=false;
+ let requests=0, misses=0, payload=snapshot('Current live headline'), offline=false, historyResponse=null;
  const errors=[]; page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*', async route => {
   const url=new URL(route.request().url());
@@ -47,11 +47,14 @@ async function scenario(fn) {
    requests++; if(offline || misses-->0) return route.fulfill({status:503,json:{error:'temporary'}});
    return route.fulfill({json:payload});
   }
+  if(url.pathname.endsWith('/newsboard_headline_history') && historyResponse) {
+   return historyResponse(route);
+  }
   if(url.pathname.includes('/rpc/')) return route.fulfill({json:url.pathname.endsWith('newsboard_top10')?{latest:null,runs:[]}:url.pathname.endsWith('newsboard_story_badges')?[]:{events:[]}});
   assert.ok(!/cache.json|\/data\//.test(url.pathname),`Unexpected saved GitHub fallback: ${url}`);
   return route.abort();
  });
- const state={page,setPayload:v=>payload=v,setOffline:v=>offline=v,setMisses:v=>misses=v,requests:()=>requests};
+ const state={page,setPayload:v=>payload=v,setOffline:v=>offline=v,setMisses:v=>misses=v,setHistoryResponse:v=>historyResponse=v,requests:()=>requests};
  try { await fn(state); assert.deepEqual(errors,[]); } finally { await browser.close(); }
 }
 async function settled(page) { await page.waitForFunction(()=>document.querySelector('#btn-reload')?.disabled===false); }
@@ -61,6 +64,28 @@ test('first load retries a transient miss and displays latest data without Refre
  assert.doesNotMatch(await s.page.locator('#subline').innerText(),/Stale/);
  s.setPayload(snapshot('Newer live headline')); await s.page.locator('#btn-reload').click(); await settled(s.page);
  assert.match(await s.page.locator('body').innerText(),/Newer live headline/);
+}));
+test('current headlines paint before history finishes and survive a history error',()=>scenario(async s=>{
+ const current=snapshot('Current observation is ready');
+ current.history=null;
+ current.cacheLike.sources.abc1.firstSeenAt='2026-09-18T12:00:00.000Z';
+ current.cacheLike.sources.abc1.lastChangeAt='2026-09-18T12:00:00.000Z';
+ s.setPayload(current);
+ let releaseHistory;
+ const historyGate=new Promise(resolve=>releaseHistory=resolve);
+ s.setHistoryResponse(async route=>{
+  await historyGate;
+  return route.fulfill({status:500,json:{message:'canceling statement due to statement timeout'}});
+ });
+ try {
+  await s.page.goto('https://board.example/newsboard/');
+  await s.page.getByText('Current observation is ready',{exact:true}).waitFor();
+  assert.equal(await s.page.locator('#btn-reload').isDisabled(),true);
+  assert.match(await s.page.locator('#subline').innerText(),/Last update:/);
+ } finally { releaseHistory(); }
+ await settled(s.page);
+ assert.match(await s.page.locator('body').innerText(),/Current observation is ready/);
+ assert.doesNotMatch(await s.page.locator('#subline').innerText(),/Live data unavailable/);
 }));
 test('fresh reload never resurrects a persisted snapshot; automatic retry recovers',()=>scenario(async s=>{
  await s.page.goto('https://board.example/newsboard/');await settled(s.page);
