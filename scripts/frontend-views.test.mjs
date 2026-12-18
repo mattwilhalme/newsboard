@@ -34,6 +34,7 @@ test('major views preserve deterministic content, controls and ordering', async 
     assert.equal(await page.locator('#view-data').isVisible(), true);
     assert.equal(await page.locator('#collection-health tbody tr').count(), 12);
     assert.match(await page.locator('[data-health-source="abc1"]').innerText(), /ABC News[\s\S]*Healthy[\s\S]*success/);
+    await page.locator('[data-health-source="cbs1"]').getByText('success 200 · fallback (primary crawl_failed 503)',{exact:true}).waitFor();
     assert.match(await page.locator('[data-health-source="cbs1"]').innerText(), /CBS News[\s\S]*Healthy[\s\S]*success 200 · fallback \(primary crawl_failed 503\)/);
     assert.equal(await page.locator('#cards-grid .card').count(), 12);
     assert.match(await page.locator('#data-page').innerText(), /ABC News[\s\S]*CBS News/);
@@ -42,6 +43,7 @@ test('major views preserve deterministic content, controls and ordering', async 
 
     await page.locator('#tab-stories').click();
     assert.equal(await page.locator('#view-stories').isVisible(), true);
+    await page.locator('#story-radar-list .storyRadarCard').first().waitFor();
     assert.equal(await page.locator('#story-radar-list .storyRadarCard').count(), 2);
     assert.match(await page.locator('#story-radar-list').innerText(), /ABC deterministic headline[\s\S]*ABC News[\s\S]*CBS News[\s\S]*Status Spreading[\s\S]*Active 3[\s\S]*No. 1 1[\s\S]*Secondary shared story/);
     await page.locator('#story-radar-min-publishers').selectOption('3');

@@ -16,6 +16,7 @@ const isGitHubPages =
 // Retire the obsolete persisted snapshot; live requests never read it.
 try { localStorage.removeItem("nb_last_successful_snapshot_v1"); } catch {}
 let retryTimer = null;
+let viewDetailsReady = false;
 const TIMELINE_URL = "./data/timeline.json";
 
 // Expect exactly these sources; render placeholders when missing
@@ -1433,12 +1434,22 @@ function renderRecentStoryViews(){
 }
 async function loadRecentStories(){
   const host=$("recent-stories"),healthHost=$("story-processing-health");if(!host)return;
+  const health=await NewsboardData.getStoryOperationalHealth().catch(()=>null);
+  if(healthHost)healthHost.textContent=health?`Story processing: ${health.status} · ${Math.round(Number(health.lag_seconds||0)/60)}m lag · ${health.unprocessed_batches||0} queued`:"Story processing status unavailable";
   try{
-    const [rows,health]=await Promise.all([NewsboardData.getRecentStories(168,200),NewsboardData.getStoryOperationalHealth().catch(()=>null)]);
-    if(healthHost)healthHost.textContent=health?`Story processing: ${health.status} · ${Math.round(Number(health.lag_seconds||0)/60)}m lag · ${health.unprocessed_batches||0} queued`:"Story processing status unavailable";
+    const rows=await NewsboardData.getRecentStories(168,200);
     recentStories=Array.isArray(rows)?rows:[];
     renderRecentStoryViews();
-  }catch{recentStories=[];host.textContent="Recent Story History is temporarily unavailable.";const radarHost=$("story-radar-list");if(radarHost)radarHost.textContent="Story Radar is temporarily unavailable.";if(healthHost)healthHost.textContent="Story processing status unavailable";}
+  }catch{recentStories=[];host.textContent="Recent Story History is temporarily unavailable.";const radarHost=$("story-radar-list");if(radarHost)radarHost.textContent="Story Radar is temporarily unavailable.";}
+}
+
+async function loadVisibleDetails(){
+  if(activeView === "data"){
+    const operationalHealth = await NewsboardData.getCollectionHealth().catch(()=>({}));
+    renderCollectionHealth(latestOverviewPayload.sources, operationalHealth);
+  } else if(activeView === "stories" || activeView === "playxplay"){
+    await loadRecentStories();
+  }
 }
 function storyBadge(sourceId, item){
   const badge = storyBadges.find(row => row.source_id === sourceId &&
@@ -1975,6 +1986,7 @@ function setView(which, persist = true) {
   }
   if (activeView === "labs") renderStoryClusters(latestOverviewPayload.sources, latestOverviewPayload.indicators, latestOverviewPayload.timelineBySource);
   setDataOpen(activeView === "data" ? isNarrowLayout() : false);
+  if (lastSuccessfulUpdateTs && (!isRefreshing || viewDetailsReady)) void loadVisibleDetails();
 }
 
 async function loadCardTimelineBySource(hours = 12, sourcesData = null) {
@@ -2090,6 +2102,7 @@ async function reload() {
   if (isRefreshing) return;
   clearTimeout(retryTimer);
   NewsboardData.clearCache();
+  viewDetailsReady = false;
   const btnReload = $("btn-reload");
   if (btnReload) btnReload.disabled = true;
   isRefreshing = true;
@@ -2140,23 +2153,18 @@ async function reload() {
     // independent and used to run serially, making their latencies add up
     // during every page load.
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-    const operationalHealthPromise = NewsboardData.getCollectionHealth().catch(() => ({}));
     const timelinePromise = loadCardTimelineBySource(12, sources);
     const storyBadgesPromise = loadStoryBadges();
-    const recentStoriesPromise = loadRecentStories();
     const historyPromise = history
       ? Promise.resolve(history)
       : NewsboardData.getHeadlineHistory().catch(() => null);
-    const [operationalHealth, loadedTimeline, loadedHistory] = await Promise.all([
-      operationalHealthPromise,
+    const [loadedTimeline, loadedHistory] = await Promise.all([
       timelinePromise,
       historyPromise,
       storyBadgesPromise,
-      recentStoriesPromise,
     ]);
     if (loadedHistory) normalizedHistory = canonicalizeHistoryObj(loadedHistory);
     timelineBySource = loadedTimeline;
-    renderCollectionHealth(sources, operationalHealth);
     const { indicators, nextState } = computeIndicators(sources, normalizedHistory);
     latestDrawerPayload = { normalizedHistory, sources, indicators };
     renderData(normalizedHistory, indicators, sources, selectedWindowHours);
@@ -2175,6 +2183,8 @@ async function reload() {
       renderSourceDataPanel(selectedSourceDataId);
     }
     if(!openedStoryDeepLink){const storyId=new URL(location.href).searchParams.get("story");if(storyId){openedStoryDeepLink=true;openStoryHistory(storyId,null);}}
+    viewDetailsReady = true;
+    await loadVisibleDetails();
 
   } catch (e) {
     console.error("Refresh error:", e);

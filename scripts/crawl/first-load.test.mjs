@@ -25,9 +25,11 @@ async function scenario(fn) {
  const browser = await launchTestBrowser();
  const page = await browser.newPage();
  let requests=0, misses=0, payload=snapshot('Current live headline'), offline=false, historyResponse=null;
+ const rpcRequests=[];
  const errors=[]; page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*', async route => {
   const url=new URL(route.request().url());
+  if(url.pathname.includes('/rpc/')) rpcRequests.push(url.pathname.split('/').pop());
   if(url.pathname==='/newsboard/') return route.fulfill({contentType:'text/html',body:html});
   if(cssAssets.has(url.pathname)) return route.fulfill({contentType:'text/css',body:cssAssets.get(url.pathname)});
   if(url.pathname.endsWith('/js/format.js')) return route.fulfill({contentType:'text/javascript',body:formatJs});
@@ -54,7 +56,7 @@ async function scenario(fn) {
   assert.ok(!/cache.json|\/data\//.test(url.pathname),`Unexpected saved GitHub fallback: ${url}`);
   return route.abort();
  });
- const state={page,setPayload:v=>payload=v,setOffline:v=>offline=v,setMisses:v=>misses=v,setHistoryResponse:v=>historyResponse=v,requests:()=>requests};
+ const state={page,setPayload:v=>payload=v,setOffline:v=>offline=v,setMisses:v=>misses=v,setHistoryResponse:v=>historyResponse=v,requests:()=>requests,rpcRequests};
  try { await fn(state); assert.deepEqual(errors,[]); } finally { await browser.close(); }
 }
 async function settled(page) { await page.waitForFunction(()=>document.querySelector('#btn-reload')?.disabled===false); }
@@ -86,6 +88,9 @@ test('current headlines paint before history finishes and survive a history erro
  await settled(s.page);
  assert.match(await s.page.locator('body').innerText(),/Current observation is ready/);
  assert.doesNotMatch(await s.page.locator('#subline').innerText(),/Live data unavailable/);
+ assert.ok(!s.rpcRequests.includes('newsboard_collection_health'));
+ assert.ok(!s.rpcRequests.includes('newsboard_recent_stories'));
+ assert.ok(!s.rpcRequests.includes('newsboard_story_operational_health'));
 }));
 test('fresh reload never resurrects a persisted snapshot; automatic retry recovers',()=>scenario(async s=>{
  await s.page.goto('https://board.example/newsboard/');await settled(s.page);
